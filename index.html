@@ -1,0 +1,149 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Tuner">
+<meta name="theme-color" content="#0d1512">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icons/icon-180.png">
+<link rel="icon" href="icons/icon-192.png">
+<title>Gitarren-Tuner</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:dark;--bg:#0d1512;--card:#16211c;--ink:#eef5f1;--mute:#8ea39a;--ok:#2fe08a;--warn:#ffb020;--bad:#ff4d5e}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Inter,system-ui,sans-serif;min-height:100vh;display:flex;flex-direction:column;align-items:center;padding:max(24px,env(safe-area-inset-top)) 16px max(24px,env(safe-area-inset-bottom))}
+h1{font:700 28px/1.1 "Space Grotesk",sans-serif;margin:0 0 4px}
+p.sub{color:var(--mute);margin:0 0 24px;font-size:14px}
+main{width:100%;max-width:520px;display:flex;flex-direction:column;gap:20px}
+.panel{background:var(--card);border-radius:20px;padding:24px 20px;text-align:center}
+#note{font:700 min(28vw,140px)/1 "Space Grotesk",sans-serif;transition:color .15s}
+#note sub{font-size:.35em;color:var(--mute);vertical-align:baseline}
+#freq{color:var(--mute);font-size:15px;margin-top:4px;font-variant-numeric:tabular-nums}
+#hint{font:700 24px/1.2 "Space Grotesk",sans-serif;margin-top:16px;min-height:1.2em}
+svg{width:100%;height:auto;display:block;margin-top:8px}
+.strings{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:8px}
+.strings button{font:700 18px "Space Grotesk",sans-serif;background:#0d1512;color:var(--ink);border:2px solid #2a3832;border-radius:12px;min-height:52px;cursor:pointer}
+.strings button.on{border-color:var(--ok);color:var(--ok)}
+.strings button small{display:block;font:400 11px Inter,sans-serif;color:var(--mute)}
+#start{font:700 20px "Space Grotesk",sans-serif;background:var(--ok);color:#06150e;border:0;border-radius:14px;min-height:60px;cursor:pointer;width:100%}
+#start:focus-visible,.strings button:focus-visible{outline:3px solid #fff;outline-offset:2px}
+.row{display:flex;gap:12px;align-items:center;justify-content:center;color:var(--mute);font-size:14px;flex-wrap:wrap}
+.row input{width:80px;font-size:16px;padding:6px 8px;border-radius:8px;border:1px solid #2a3832;background:#0d1512;color:var(--ink)}
+.err{color:var(--bad);font-size:14px}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Gitarren-Tuner</h1><p class="sub">Saite anschlagen – der Tuner zeigt, ob du höher oder tiefer stimmen musst.</p></header>
+
+<button id="start">Mikrofon starten</button>
+<div id="err" class="err"></div>
+
+<section class="panel">
+  <div id="note">–</div>
+  <div id="freq">— Hz</div>
+  <svg id="gauge" viewBox="0 0 300 170" aria-hidden="true">
+    <path d="M30 150 A120 120 0 0 1 270 150" fill="none" stroke="#2a3832" stroke-width="14" stroke-linecap="round"/>
+    <path d="M131.4 31.4 A120 120 0 0 1 168.6 31.4" fill="none" stroke="var(--ok)" stroke-width="14"/>
+    <text x="22" y="168" fill="#8ea39a" font-size="12">−50</text>
+    <text x="146" y="20" fill="#8ea39a" font-size="12">0</text>
+    <text x="258" y="168" fill="#8ea39a" font-size="12">+50</text>
+    <line id="needle" x1="150" y1="150" x2="150" y2="42" stroke="#eef5f1" stroke-width="4" stroke-linecap="round" style="transform-origin:150px 150px;transition:transform .12s"/>
+    <circle cx="150" cy="150" r="8" fill="#eef5f1"/>
+  </svg>
+  <div id="cents" style="color:var(--mute);font-variant-numeric:tabular-nums">0 Cent</div>
+  <div id="hint">Bereit</div>
+</section>
+
+<section class="panel">
+  <div class="row" style="margin-bottom:12px">Standardstimmung · Saite antippen = fest wählen (nochmal = Auto)</div>
+  <div class="strings" id="strings"></div>
+  <div class="row" style="margin-top:16px"><label for="a4">Kammerton A4</label><input id="a4" type="number" value="440" min="415" max="466"> Hz</div>
+</section>
+</main>
+
+<script>
+{
+const NAMES=['C','C#','D','D#','E','F','F#','G','G#','A','A#','H'];
+const STRINGS=[{n:'E',o:2,m:40},{n:'A',o:2,m:45},{n:'D',o:3,m:50},{n:'G',o:3,m:55},{n:'H',o:3,m:59},{n:'E',o:4,m:64}];
+const $=id=>document.getElementById(id);
+let a4=440,locked=null,ctx,an,buf,hist=[],silent=0;
+
+$('strings').innerHTML=STRINGS.map((s,i)=>`<button data-i="${i}">${s.n}<small>${6-i}. Saite</small></button>`).join('');
+$('strings').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  const i=+b.dataset.i;locked=locked===i?null:i;
+  document.querySelectorAll('.strings button').forEach((x,j)=>x.classList.toggle('on',j===locked));
+});
+$('a4').addEventListener('input',e=>{const v=+e.target.value;if(v>=400&&v<=480)a4=v});
+
+const midiFreq=m=>a4*2**((m-69)/12);
+
+// YIN-Pitch-Erkennung
+function yin(b,sr){
+  const N=b.length>>1,d=new Float32Array(N);
+  let rms=0;for(const x of b)rms+=x*x;rms=Math.sqrt(rms/b.length);
+  if(rms<0.01)return -1;
+  for(let t=1;t<N;t++){let s=0;for(let i=0;i<N;i++){const x=b[i]-b[i+t];s+=x*x}d[t]=s}
+  d[0]=1;let run=0;
+  for(let t=1;t<N;t++){run+=d[t];d[t]=d[t]*t/run}
+  const minT=Math.floor(sr/1000),maxT=Math.min(N-1,Math.floor(sr/60));
+  let t=-1;
+  for(let i=minT;i<maxT;i++){if(d[i]<0.12){while(i+1<maxT&&d[i+1]<d[i])i++;t=i;break}}
+  if(t<0)return -1;
+  const a=d[t-1],c=d[t+1],den=2*(2*d[t]-a-c);
+  const shift=den?(c-a)/den:0;
+  return sr/(t+shift);
+}
+
+function show(f){
+  let target,label,octave;
+  if(locked!==null){const s=STRINGS[locked];target=s.m;}
+  else target=Math.round(12*Math.log2(f/a4)+69);
+  label=NAMES[((target%12)+12)%12];octave=Math.floor(target/12)-1;
+  const ref=midiFreq(target),cents=1200*Math.log2(f/ref);
+  const near=STRINGS.findIndex(s=>s.m===target);
+  if(locked===null)document.querySelectorAll('.strings button').forEach((x,j)=>x.classList.toggle('on',j===near));
+  $('note').innerHTML=`${label}<sub>${octave}</sub>`;
+  $('freq').textContent=`${f.toFixed(1)} Hz · Ziel ${ref.toFixed(1)} Hz`;
+  const c=Math.max(-50,Math.min(50,cents));
+  $('needle').style.transform=`rotate(${c*1.6}deg)`;
+  $('cents').textContent=`${cents>0?'+':''}${cents.toFixed(0)} Cent`;
+  const a=Math.abs(cents),col=a<=5?'var(--ok)':a<=20?'var(--warn)':'var(--bad)';
+  $('note').style.color=col;$('hint').style.color=col;
+  $('hint').textContent=a<=5?'✓ Gestimmt':cents<0?'▲ Höher stimmen (Saite spannen)':'▼ Tiefer stimmen (Saite lockern)';
+}
+
+function loop(){
+  an.getFloatTimeDomainData(buf);
+  const f=yin(buf,ctx.sampleRate);
+  if(f>60&&f<1000){
+    silent=0;hist.push(f);if(hist.length>5)hist.shift();
+    const med=[...hist].sort((a,b)=>a-b)[hist.length>>1];
+    show(med);
+  }else if(++silent>30){hist=[];$('hint').textContent='Saite anschlagen …';$('hint').style.color='var(--mute)'}
+  requestAnimationFrame(loop);
+}
+
+$('start').addEventListener('click',async()=>{
+  try{
+    const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    ctx=new (window.AudioContext||window.webkitAudioContext)();
+    const src=ctx.createMediaStreamSource(stream);
+    an=ctx.createAnalyser();an.fftSize=4096;buf=new Float32Array(an.fftSize);
+    src.connect(an);
+    $('start').hidden=true;$('err').textContent='';$('hint').textContent='Saite anschlagen …';
+    loop();
+  }catch(e){$('err').textContent='Kein Mikrofonzugriff: '+e.message+' – Seite über https:// oder als lokale Datei im Browser öffnen und Zugriff erlauben.'}
+});
+}
+</script>
+</body>
+</html>
